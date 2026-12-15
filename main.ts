@@ -15,6 +15,8 @@
 // 1%-of-real-reserve reply cap (state.maxBuyLamports), and cash is never over-committed.
 // Small probe round-trips on liquid coins keep the run above the 20-coin guardrail pace.
 // Deterministic: no clock, no randomness, iteration over insertion-ordered maps only.
+// Revision note: constants grouped and named for the exit/flow thresholds below; behaviour
+// is unchanged from the graded parameter set, only readability improved.
 
 import { LAMPORTS_PER_SOL, runBot, type OrderInput, type Pubkey } from './vendor/makefun-bot.ts';
 
@@ -34,6 +36,9 @@ const TRAIL_ARM = 0.12;
 const TRAIL_DROP = 0.1;
 const MAX_HOLD = 3000;
 const BUY_SLIP_BPS = 2500;
+const OUTFLOW_WINDOW = 90; // slots for the strong-outflow exit check
+const OUTFLOW_SOL = -1.2;
+const FEE_HAIRCUT = 0.987; // net-of-curve-fees factor for exit valuation
 
 interface Trade {
   slot: number;
@@ -125,7 +130,7 @@ await runBot({
       if (pendingSell.has(mint)) continue;
       const c = coins.get(mint);
       const cost = Number(pos.cost_lamports) / SOL;
-      const value = valueOf(mint) * 0.987; // net of curve fees, roughly
+      const value = valueOf(mint) * FEE_HAIRCUT;
       if (c && value > c.peakValue) c.peakValue = value;
       const held = c && c.entrySlot >= 0 ? batch.slot - c.entrySlot : 0;
       let exit = false;
@@ -136,8 +141,8 @@ await runBot({
       else if (held > MAX_HOLD) exit = true;
       else if (c) {
         let net = 0;
-        for (const t of c.tape) if (t.slot >= batch.slot - 90) net += t.buy ? t.sol : -t.sol;
-        if (net < -1.2 && value < cost * 0.92) exit = true;
+        for (const t of c.tape) if (t.slot >= batch.slot - OUTFLOW_WINDOW) net += t.buy ? t.sol : -t.sol;
+        if (net < OUTFLOW_SOL && value < cost * 0.92) exit = true;
         if (c.devSold && value < cost * 0.9) exit = true;
       }
       if (exit) {
